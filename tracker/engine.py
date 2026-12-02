@@ -4,6 +4,7 @@ Each deposit D on date t is split by the static key into per-ETF EUR amounts; ea
 amount*weight/close(t') virtual units, t' = first trading day >= t.  Value on day d =
 sum(units * close(d)).  Zero fees, instant investment (accepted simplifications).
 """
+import sys
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Dict, List
@@ -14,6 +15,7 @@ class Lot:
     trade_date: date
     units: Dict[str, float]           # ticker -> virtual units
     buy_prices: Dict[str, float]
+    pending: bool = False             # no close on/after the deposit date yet: provisional price
 
     def value_on(self, prices, d):
         v = 0.0
@@ -60,16 +62,28 @@ def common_as_of(prices):
     return min(s.last for s in prices.values())
 
 def build_lots(deposits, key, prices):
+    """A deposit newer than the last cached close is booked provisionally at the latest common
+    close (value = deposit, gain 0) instead of failing the build; the next build after the real
+    close arrives recomputes it exactly."""
     lots = []
+    last = common_as_of(prices)
     for dep in deposits:
         units, bp = {}, {}
         td = None
+        pending = dep.date > last
         for t, w in key.items():
-            d_, c = prices[t].on_or_after(dep.date)
+            if pending:
+                d_, c = prices[t].on_or_before(last)
+            else:
+                d_, c = prices[t].on_or_after(dep.date)
             td = max(td, d_) if td else d_
             units[t] = dep.amount * w / c
             bp[t] = c
-        lots.append(Lot(dep, td, units, bp))
+        if pending:
+            td = last
+            print(f"NOTE: deposit {dep.date} {dep.amount:.0f} EUR has no close yet; "
+                  f"provisional at {last} prices", file=sys.stderr)
+        lots.append(Lot(dep, td, units, bp, pending))
     return lots
 
 def compute(person_id, name, deposits, key, prices, as_of=None):

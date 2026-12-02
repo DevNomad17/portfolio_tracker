@@ -49,5 +49,15 @@ class EngineTest(unittest.TestCase):
         h = p.holdings(self.prices)
         self.assertAlmostEqual(sum(v[2] for v in h.values()), 1.0)
 
+    def test_deposit_after_last_close_is_provisional(self):
+        last = self.prices["A"].last
+        deps = [Deposit(date(2024, 1, 1), "", 100.0), Deposit(last + timedelta(days=3), "new", 50.0)]
+        p = engine.compute("x", "X", deps, self.key, self.prices)
+        lot = p.lots[1]
+        self.assertTrue(lot.pending); self.assertEqual(lot.trade_date, last)
+        self.assertAlmostEqual(lot.value_on(self.prices, p.as_of), 50.0)
+        self.assertAlmostEqual(p.total_deposits, 150.0)
+        self.assertAlmostEqual(p.invested[-1], 150.0)
+
 if __name__ == "__main__":
     unittest.main()
